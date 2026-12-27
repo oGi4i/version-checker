@@ -40,12 +40,12 @@ jobs:
       contents: write
     steps:
       - name: Checkout code
-        uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Setup Golang
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
@@ -119,7 +119,7 @@ jobs:
           toTag: "main"
 
       - name: Create Release PR
-        uses: devops-infra/action-pull-request@v1.2.1
+        uses: devops-infra/action-pull-request@v1.4.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           target_branch: main
@@ -144,7 +144,7 @@ jobs:
       - release-name
     steps:
       - name: Checkout code
-        uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: version-checker
 
@@ -163,7 +163,7 @@ jobs:
       - name: Setup Helm
         uses: azure/setup-helm@v5
         with:
-          version: v3.19.0
+          version: v4.2.2
 
       # FIXME: We need a Repo Created in Quay ahead of time for this to work
       # - name: Login to Quay.io for OCI Push
@@ -207,7 +207,7 @@ jobs:
       #     base: main
 
       - name: Upload chart artifacts for manual publishing
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: helm-chart-${{ needs.release-name.outputs.name }}
           path: jetstack-charts/charts/*
@@ -223,12 +223,12 @@ jobs:
       - release-name
     steps:
       - name: Checkout code
-        uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Install the cosign tool except on PR
       # https://github.com/sigstore/cosign-installer
       - name: Install cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 #v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab #v4.1.4
         with:
           cosign-release: "v2.2.4"
 
