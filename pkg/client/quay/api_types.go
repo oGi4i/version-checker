@@ -11,10 +11,11 @@ type responseTag struct {
 }
 
 type responseTagItem struct {
-	Name           string `json:"name"`
-	ManifestDigest string `json:"manifest_digest"`
-	LastModified   string `json:"last_modified"`
-	IsManifestList bool   `json:"is_manifest_list"`
+	Name                   string          `json:"name"`
+	ManifestDigest         string          `json:"manifest_digest"`
+	LastModified           string          `json:"last_modified"`
+	IsManifestList         bool            `json:"is_manifest_list"`
+	ChildManifestsPresence map[string]bool `json:"child_manifests_presence,omitempty"`
 }
 
 type responseManifest struct {

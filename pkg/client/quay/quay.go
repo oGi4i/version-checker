@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/go-retryablehttp"
@@ -16,7 +19,7 @@ import (
 )
 
 const (
-	tagURL      = "https://quay.io/api/v1/repository/%s/%s/tag/?page=%d"
+	tagURL      = "https://quay.io/api/v1/repository/%s/%s/tag/?page=%d&limit=100&onlyActiveTags=true"
 	manifestURL = "https://quay.io/api/v1/repository/%s/%s/manifest/%s"
 )
 
@@ -28,6 +31,7 @@ type Options struct {
 type Client struct {
 	*retryablehttp.Client
 	Options
+	log *logrus.Entry
 }
 
 // Ensure that we are an ImageClient
@@ -36,15 +40,17 @@ var _ api.ImageClient = (*Client)(nil)
 func New(opts Options, log *logrus.Entry) *Client {
 	client := retryablehttp.NewClient()
 	client.RetryMax = 10
-	client.Logger = log.WithField("client", "quay")
+	client.HTTPClient.Timeout = 30 * time.Second
 	if opts.Transporter != nil {
 		client.HTTPClient.Transport = opts.Transporter
 	}
-	client.Logger = &leveledlogger.Logger{Entry: log.WithField("client", "quay")}
+	clientLog := log.WithField("client", "quay")
+	client.Logger = &leveledlogger.Logger{Entry: clientLog}
 
 	return &Client{
 		Options: opts,
 		Client:  client,
+		log:     clientLog,
 	}
 }
 
@@ -63,29 +69,50 @@ func (c *Client) Tags(ctx context.Context, _, repo, image string) ([]api.ImageTa
 	return p.tags, nil
 }
 
-// fetchImageManifest will lookup all manifests for a tag, if it is a list.
-func (c *Client) fetchImageManifest(ctx context.Context, repo, image string, tag *responseTagItem) (*api.ImageTag, error) {
+// buildImageTag converts a Quay tag API item into an api.ImageTag.
+// Multi-arch tags prefer inline child_manifests_presence digests from the tag
+// listing (avoiding extra /manifest/ calls) and fall back to cached manifest
+// endpoint data when child_manifests_presence is absent.
+func (c *Client) buildImageTag(tag responseTagItem, cachedManifests map[string][]responseManifestDataItem) (*api.ImageTag, error) {
 	timestamp, err := time.Parse(time.RFC1123Z, tag.LastModified)
 	if err != nil {
 		return nil, err
 	}
 
 	iTag := &api.ImageTag{
-		Tag:          tag.Name,
-		SHA:          tag.ManifestDigest,
-		Timestamp:    timestamp,
-		OS:           "",
-		Architecture: "",
+		Tag:       tag.Name,
+		SHA:       tag.ManifestDigest,
+		Timestamp: timestamp,
 	}
 
-	// If a multi-arch image, call manifest endpoint
 	if tag.IsManifestList {
-		url := fmt.Sprintf(manifestURL, repo, image, tag.ManifestDigest)
-		err := c.callManifests(ctx, timestamp, iTag, url)
-		if err != nil {
-			return nil, err
+		if len(tag.ChildManifestsPresence) > 0 {
+			digests := make([]string, 0, len(tag.ChildManifestsPresence))
+			for digest, present := range tag.ChildManifestsPresence {
+				if present {
+					digests = append(digests, digest)
+				}
+			}
+			sort.Strings(digests)
+			for _, digest := range digests {
+				iTag.Children = append(iTag.Children, &api.ImageTag{
+					Tag:       tag.Name,
+					SHA:       digest,
+					Timestamp: timestamp,
+				})
+			}
+			return iTag, nil
 		}
 
+		for _, manifest := range cachedManifests[tag.ManifestDigest] {
+			iTag.Children = append(iTag.Children, &api.ImageTag{
+				Tag:          tag.Name,
+				SHA:          manifest.Digest,
+				Timestamp:    timestamp,
+				Architecture: manifest.Platform.Architecture,
+				OS:           manifest.Platform.OS,
+			})
+		}
 		return iTag, nil
 	}
 
@@ -95,35 +122,26 @@ func (c *Client) fetchImageManifest(ctx context.Context, repo, image string, tag
 	return iTag, nil
 }
 
-// callManifests endpoint on the tags image manifest.
-func (c *Client) callManifests(ctx context.Context, timestamp time.Time, tag *api.ImageTag, url string) error {
+// fetchManifestData calls Quay's manifest endpoint for a single manifest-list digest.
+func (c *Client) fetchManifestData(ctx context.Context, repo, image, digest string) ([]responseManifestDataItem, error) {
+	url := fmt.Sprintf(manifestURL, repo, image, digest)
 	var manifestResp responseManifest
 	if err := c.makeRequest(ctx, url, &manifestResp); err != nil {
-		return err
+		return nil, err
 	}
 
-	// Got error on this manifest, ignore
+	// Got error payload on HTTP 200 for this manifest, ignore
 	if manifestResp.Status != nil {
-		return nil
+		return nil, nil
 	}
 
 	var manifestData responseManifestData
 	if err := json.Unmarshal([]byte(manifestResp.ManifestData), &manifestData); err != nil {
-		return fmt.Errorf("failed to unmarshal manifest data %s: %#+v: %s",
-			tag.Tag, manifestResp, err)
+		return nil, fmt.Errorf("failed to unmarshal manifest data %s: %#+v: %w",
+			digest, manifestResp, err)
 	}
 
-	for _, manifest := range manifestData.Manifests {
-		tag.Children = append(tag.Children, &api.ImageTag{
-			Tag:          tag.Tag,
-			SHA:          manifest.Digest,
-			Timestamp:    timestamp,
-			Architecture: manifest.Platform.Architecture,
-			OS:           manifest.Platform.OS,
-		})
-	}
-
-	return nil
+	return manifestData.Manifests, nil
 }
 
 // makeRequest will make a call and write the response to the object.
@@ -143,12 +161,26 @@ func (c *Client) makeRequest(ctx context.Context, url string, obj interface{}) e
 
 	resp, err := c.Do(req)
 	if err != nil {
-		return fmt.Errorf("failed to make quay call %q: %s", url, err)
+		return fmt.Errorf("failed to make quay call %q: %w", url, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if err := json.NewDecoder(resp.Body).Decode(obj); err != nil {
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
 		return err
+	}
+
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		snippet := strings.TrimSpace(string(body))
+		if len(snippet) > 256 {
+			snippet = snippet[:256] + "..."
+		}
+		return fmt.Errorf("unexpected HTTP status %d from %q for %q: %s",
+			resp.StatusCode, c.Name(), url, snippet)
+	}
+
+	if err := json.Unmarshal(body, obj); err != nil {
+		return fmt.Errorf("failed to unmarshal %q response from %q: %w", c.Name(), url, err)
 	}
 
 	return nil
