@@ -2,6 +2,9 @@ package client
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/sirupsen/logrus"
@@ -185,6 +188,57 @@ func TestFromImageURL(t *testing.T) {
 			assert.IsType(t, test.expClient, client)
 			assert.Equal(t, test.expHost, host)
 			assert.Equal(t, test.expPath, path)
+		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestTagsHostAwareRepoImage(t *testing.T) {
+	tests := map[string]struct {
+		imageURL string
+		expURL   string
+	}{
+		"registry.k8s.io single segment omits google-containers": {
+			imageURL: "registry.k8s.io/kube-proxy",
+			expURL:   "https://registry.k8s.io/v2/kube-proxy/tags/list",
+		},
+		"mirror.gcr.io single segment omits google-containers": {
+			imageURL: "mirror.gcr.io/busybox",
+			expURL:   "https://mirror.gcr.io/v2/busybox/tags/list",
+		},
+		"k8s.gcr.io single segment omits google-containers": {
+			imageURL: "k8s.gcr.io/kube-scheduler",
+			expURL:   "https://k8s.gcr.io/v2/kube-scheduler/tags/list",
+		},
+		"gcr.io single segment preserves google-containers": {
+			imageURL: "gcr.io/kube-scheduler",
+			expURL:   "https://gcr.io/v2/google-containers/kube-scheduler/tags/list",
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			var gotURL string
+			handler, err := New(context.Background(), logrus.NewEntry(logrus.New()), Options{
+				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					gotURL = req.URL.String()
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       io.NopCloser(strings.NewReader(`{"manifest":{},"tags":[]}`)),
+						Header:     make(http.Header),
+					}, nil
+				}),
+			})
+			assert.NoError(t, err)
+
+			_, err = handler.Tags(context.Background(), test.imageURL)
+			assert.NoError(t, err)
+			assert.Equal(t, test.expURL, gotURL)
 		})
 	}
 }

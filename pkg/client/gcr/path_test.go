@@ -102,3 +102,75 @@ func TestRepoImage(t *testing.T) {
 		})
 	}
 }
+
+func TestRepoImageFromHostPath(t *testing.T) {
+	tests := map[string]struct {
+		host              string
+		path              string
+		expRepo, expImage string
+	}{
+		"registry.k8s.io single segment uses empty repo": {
+			host:     "registry.k8s.io",
+			path:     "kube-proxy",
+			expRepo:  "",
+			expImage: "kube-proxy",
+		},
+		"k8s.io single segment uses empty repo": {
+			host:     "k8s.io",
+			path:     "kube-proxy",
+			expRepo:  "",
+			expImage: "kube-proxy",
+		},
+		"k8s.gcr.io single segment uses empty repo": {
+			host:     "k8s.gcr.io",
+			path:     "kube-scheduler",
+			expRepo:  "",
+			expImage: "kube-scheduler",
+		},
+		"mirror.gcr.io single segment uses empty repo": {
+			host:     "mirror.gcr.io",
+			path:     "busybox",
+			expRepo:  "",
+			expImage: "busybox",
+		},
+		"gcr.io single segment keeps google-containers": {
+			host:     "gcr.io",
+			path:     "kube-scheduler",
+			expRepo:  "google-containers",
+			expImage: "kube-scheduler",
+		},
+		"us.gcr.io single segment keeps google-containers": {
+			host:     "us.gcr.io",
+			path:     "kube-scheduler",
+			expRepo:  "google-containers",
+			expImage: "kube-scheduler",
+		},
+		"empty host single segment keeps google-containers": {
+			host:     "",
+			path:     "kube-scheduler",
+			expRepo:  "google-containers",
+			expImage: "kube-scheduler",
+		},
+		"explicit google-containers on registry.k8s.io is preserved": {
+			host:     "registry.k8s.io",
+			path:     "google-containers/kube-proxy",
+			expRepo:  "google-containers",
+			expImage: "kube-proxy",
+		},
+		"multi segment on mirror.gcr.io is preserved": {
+			host:     "mirror.gcr.io",
+			path:     "library/busybox",
+			expRepo:  "library",
+			expImage: "busybox",
+		},
+	}
+
+	handler := new(Client)
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			repo, image := handler.RepoImageFromHostPath(test.host, test.path)
+			assert.Equal(t, test.expRepo, repo)
+			assert.Equal(t, test.expImage, image)
+		})
+	}
+}

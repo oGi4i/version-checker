@@ -122,12 +122,21 @@ func New(ctx context.Context, log *logrus.Entry, opts Options) (*Client, error) 
 	return c, nil
 }
 
+type hostAwarePathClient interface {
+	RepoImageFromHostPath(host, path string) (string, string)
+}
+
 // Tags returns the full list of image tags available, for a given image URL.
 func (c *Client) Tags(ctx context.Context, imageURL string) ([]api.ImageTag, error) {
 	client, host, path := c.fromImageURL(imageURL)
 
 	c.log.Debugf("using client %q for image URL %q", client.Name(), imageURL)
-	repo, image := client.RepoImageFromPath(path)
+	var repo, image string
+	if hp, ok := client.(hostAwarePathClient); ok {
+		repo, image = hp.RepoImageFromHostPath(host, path)
+	} else {
+		repo, image = client.RepoImageFromPath(path)
+	}
 
 	return client.Tags(ctx, host, repo, image)
 }

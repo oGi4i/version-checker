@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jetstack/version-checker/pkg/api"
@@ -73,9 +74,18 @@ func (c *Client) Tags(ctx context.Context, host, repo, image string) ([]api.Imag
 		return nil, err
 	}
 
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		snippet := strings.TrimSpace(string(body))
+		if len(snippet) > 256 {
+			snippet = snippet[:256] + "..."
+		}
+		return nil, fmt.Errorf("unexpected HTTP status %d from %q for %q: %s",
+			resp.StatusCode, c.Name(), url, snippet)
+	}
+
 	var response Response
 	if err := json.Unmarshal(body, &response); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to unmarshal %q response from %q: %w", c.Name(), url, err)
 	}
 
 	return c.extractImageTags(response)

@@ -13,11 +13,24 @@ func (c *Client) IsHost(host string) bool {
 	return reg.MatchString(host)
 }
 
+// RepoImageFromPath splits path into repo and image using legacy GCR defaults
+// for single-segment paths when the host is unknown (e.g. gcr.io/kube-scheduler).
 func (c *Client) RepoImageFromPath(path string) (string, string) {
+	return c.RepoImageFromHostPath("", path)
+}
+
+// RepoImageFromHostPath splits path into repo and image using host-specific
+// defaults for single-segment paths. Legacy gcr.io hosts store single-segment
+// images under google-containers, whereas registry.k8s.io, k8s.gcr.io,
+// *.k8s.io, and mirror.gcr.io serve them at the registry root.
+func (c *Client) RepoImageFromHostPath(host, path string) (string, string) {
 	split := strings.Split(path, "/")
 
 	lenSplit := len(split)
 	if lenSplit == 1 {
+		if usesRootRepo(host) {
+			return "", split[0]
+		}
 		return "google-containers", split[0]
 	}
 
@@ -26,4 +39,11 @@ func (c *Client) RepoImageFromPath(path string) (string, string) {
 	}
 
 	return path, ""
+}
+
+func usesRootRepo(host string) bool {
+	return host == "k8s.io" ||
+		strings.HasSuffix(host, ".k8s.io") ||
+		host == "k8s.gcr.io" ||
+		host == "mirror.gcr.io"
 }
