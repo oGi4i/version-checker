@@ -222,3 +222,33 @@ func TestTags_StopsAtMaxPages(t *testing.T) {
 	assert.Empty(t, tags)
 	assert.Equal(t, int32(maxPages), pageCalls)
 }
+
+func TestTags_ContextCancelDuringManifestFetchReturnsError(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	c := New(Options{
+		Transporter: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if strings.Contains(req.URL.Path, "/manifest/") {
+				cancel()
+				return nil, context.Canceled
+			}
+			return jsonResponse(http.StatusOK, `{
+				"tags": [
+					{
+						"name": "v1.0.0",
+						"manifest_digest": "sha256:d1",
+						"last_modified": "Sun, 27 Dec 2026 21:00:00 -0000",
+						"is_manifest_list": true
+					}
+				],
+				"has_additional": false,
+				"page": 1
+			}`), nil
+		}),
+	}, logrus.NewEntry(logrus.New()))
+	c.RetryMax = 0
+
+	_, err := c.Tags(ctx, "quay.io", "org", "app")
+	require.ErrorIs(t, err, context.Canceled)
+}

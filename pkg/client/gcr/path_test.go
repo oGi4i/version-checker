@@ -163,6 +163,12 @@ func TestRepoImageFromHostPath(t *testing.T) {
 			expRepo:  "library",
 			expImage: "busybox",
 		},
+		"uppercase host with port normalizes for root repo check": {
+			host:     "Registry.K8s.IO:443",
+			path:     "kube-proxy",
+			expRepo:  "",
+			expImage: "kube-proxy",
+		},
 	}
 
 	handler := new(Client)

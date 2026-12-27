@@ -42,6 +42,10 @@ func (c *Client) RepoImageFromHostPath(host, path string) (string, string) {
 }
 
 func usesRootRepo(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), "/")
+	if h, _, found := strings.Cut(host, ":"); found {
+		host = h
+	}
 	return host == "k8s.io" ||
 		strings.HasSuffix(host, ".k8s.io") ||
 		host == "k8s.gcr.io" ||

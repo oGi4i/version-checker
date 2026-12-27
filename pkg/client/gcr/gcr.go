@@ -44,7 +44,7 @@ func New(opts Options) *Client {
 	return &Client{
 		Options: opts,
 		Client: &http.Client{
-			Timeout:   time.Second * 5,
+			Timeout:   time.Second * 30,
 			Transport: opts.Transporter,
 		},
 	}

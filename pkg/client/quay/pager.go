@@ -57,6 +57,9 @@ func (p *pager) fetchTags(ctx context.Context) error {
 	}
 
 	manifests := p.fetchMissingManifests(ctx, rawTags)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	p.tags = make([]api.ImageTag, 0, len(rawTags))
 	for _, tag := range rawTags {
@@ -115,6 +118,10 @@ func (p *pager) fetchMissingManifests(ctx context.Context, rawTags []responseTag
 	for _, digest := range digests {
 		go func(digest string) {
 			defer p.wg.Done()
+			if err := ctx.Err(); err != nil {
+				p.recordErr(err)
+				return
+			}
 			select {
 			case sem <- struct{}{}:
 				defer func() { <-sem }()
